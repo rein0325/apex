@@ -11,7 +11,7 @@ import pandas as pd
 
 from apex import quality
 from apex.db import MARKETS, Database
-from apex.http import HttpClient
+from apex.http import FetchError, HttpClient
 from apex.raw_store import RawStore, sha256
 from apex.sources import NotPublished, ParseError, actions, chips, finmind, fundamentals, listings, tpex, twse
 
@@ -258,6 +258,12 @@ class Pipeline:
                         counts["failed"] += 1
                         msgs.append(f"{ds} {market} 解析失敗：{e}")
                         continue
+                    except FetchError as e:
+                        # 網站暫時錯誤（例如 HTTP 525）：記錄後跳過，下次續跑會重抓
+                        self.db.set_dataset_status(ds, date, market, "failed", None, f"下載失敗：{e}")
+                        counts["failed"] += 1
+                        msgs.append(f"{ds} {market} 下載失敗：{e}")
+                        continue
                     self.db.replace_daily(ds, date, market, rows)
                     self.db.set_dataset_status(ds, date, market, "ok", len(rows))
                     counts["ok"] += 1
@@ -272,7 +278,7 @@ class Pipeline:
                           refetch: bool = False, reprocess: bool = False) -> dict[str, int]:
         """同步月營收與季財報。已完整的期間略過；公告期限後 30 天內的期間每次重抓。"""
         today = today or dt.date.today()
-        counts = {"revenue": 0, "financials": 0, "pending": 0}
+        counts = {"revenue": 0, "financials": 0, "pending": 0, "failed": 0}
 
         def run(source: str, key: str, complete: bool, done: set[str], period: str, parse, save) -> None:
             if period in done and not (refetch or reprocess):
@@ -283,6 +289,11 @@ class Pipeline:
                 self.raw.delete(source, key)
                 counts["pending"] += 1
                 log.info("%s %s：%s", source, key, e)
+                return
+            except FetchError as e:
+                # 觀測站暫時連不上（2026-12-01 SSL 握手失敗曾讓整個每日流程中止）：跳過，下次再抓
+                counts["failed"] += 1
+                log.warning("%s %s 下載失敗，跳過：%s", source, key, e)
                 return
             save(rows)
             log.info("%s %s：%d 筆%s", source, key, len(rows), "" if complete else "（未完整）")
@@ -470,10 +481,15 @@ class Pipeline:
         self.sync_actions(start.year, today.year, today)
         results = self.backfill(start, today, today=today)
         self.sync_daily(start, today)
-        self.sync_listings(today)
-        self.sync_fundamentals(today.year - 1, today)
-        self.sync_indices(start, today, today)
-        self.sync_holidays(today)
+        # 其餘資料源暫時連不上時跳過，不讓單一網站中止整個每日流程；過期與否由網站的資料狀態表呈現
+        for name, step in (("上市櫃一覽表", lambda: self.sync_listings(today)),
+                           ("月營收、財報", lambda: self.sync_fundamentals(today.year - 1, today)),
+                           ("指數", lambda: self.sync_indices(start, today, today)),
+                           ("休市日", lambda: self.sync_holidays(today))):
+            try:
+                step()
+            except FetchError as e:
+                log.warning("%s 下載失敗，跳過，下次再抓：%s", name, e)
         self.db.refresh_adjustments()
         return results
 

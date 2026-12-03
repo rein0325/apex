@@ -130,3 +130,19 @@ def test_quality_failure_marks_status_failed(tmp_path):
     r = p.ingest_date(D)
     assert r.status["TWSE"] == "failed" and db.status(D, "TWSE") == "failed"
     db.close()
+
+
+def test_fundamentals_fetch_error_skips_instead_of_aborting(tmp_path):
+    """觀測站暫時連不上（2026-12-01 SSL 握手失敗）：跳過該期，不讓整個每日流程中止。"""
+    from apex.http import FetchError
+
+    def fetcher(source, key):
+        raise FetchError(f"重試 3 次仍失敗：{source} {key}")
+
+    db = Database()
+    try:
+        c = Pipeline(db, RawStore(tmp_path / "raw"), fetcher).sync_fundamentals(2026, dt.date(2026, 12, 2))
+        assert c["failed"] > 0 and c["revenue"] == 0 and c["financials"] == 0
+        assert db.con.execute("SELECT count(*) FROM monthly_revenue").fetchone()[0] == 0
+    finally:
+        db.close()
