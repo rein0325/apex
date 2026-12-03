@@ -52,6 +52,7 @@ def data(m: MarketSummary, paper: list[dict], generated: dt.datetime) -> dict:
     return {
         "data_date": str(m.data_date), "expected_date": str(m.expected_date), "stale": m.stale,
         "generated": generated.isoformat(timespec="minutes"),
+        "next_trading_days": [str(d) for d in m.next_trading_days or []],
         "regime": m.regime, "regime_since": str(m.regime_since),
         "ma_gap": _num(m.ma_gap), "ma_slope": _num(m.ma_slope), "vol_pct": _num(m.vol_pct),
         "breadth": _num(m.breadth),

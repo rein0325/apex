@@ -105,9 +105,47 @@ function status(list) {
     `<span class="side subtle">${UI.esc(s.date || "—")}${s.note ? `（${UI.esc(s.note)}）` : ""}</span></div>`).join("");
 }
 
+// 台灣時間的「YYYY-MM-DDTHH:MM」，字串可以直接比較先後
+function twNow() {
+  return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 16);
+}
+
+function addDays(iso, n) {
+  const t = new Date(`${iso}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+
+// 資料日之後的交易日（後端給的預期交易日；超出範圍時用平日推估）
+function tradingDaysAfter(d, n) {
+  const days = (d.next_trading_days || []).slice();
+  let x = days.length ? days[days.length - 1] : d.data_date;
+  while (days.length < n) {
+    x = addDays(x, 1);
+    const w = new Date(`${x}T00:00:00Z`).getUTCDay();
+    if (w !== 0 && w !== 6) days.push(x);
+  }
+  return days;
+}
+
+// 打開網頁時用今天日期判斷：資料日之後的交易日 t，到下一個交易日 18:00 還沒有 t 的資料，就算過期。
+// 自動更新通常延遲數小時到一天，所以留一整天緩衝；產生網站時算好的 d.stale 不會隨時間更新，不能只靠它。
+function overdue(d, now = twNow()) {
+  const days = tradingDaysAfter(d, 400);
+  let missed = null;
+  for (let i = 0; i + 1 < days.length && `${days[i + 1]}T18:00` <= now; i++) missed = { day: days[i], n: i + 1 };
+  return missed;
+}
+
 function render(d) {
   $("meta").textContent = `資料日 ${d.data_date}｜更新 ${d.generated.replace("T", " ")}`;
-  if (d.stale) {
+  const late = overdue(d);
+  if (late) {
+    $("stale").hidden = false;
+    $("stale").innerHTML = `${UI.icon("alert")}<span><b>網站可能停止更新了</b>：資料只到 ${d.data_date}，` +
+      `之後已經有 ${late.n} 個交易日（到 ${late.day}）沒有更新，最後更新時間 ${d.generated.replace("T", " ")}。` +
+      `以下內容都是舊資料，做決定前請另外確認。</span>`;
+  } else if (d.stale) {
     $("stale").hidden = false;
     $("stale").innerHTML = `${UI.icon("clock")}<span>資料不是最新：最近應有資料的交易日是 ${d.expected_date}，目前只到 ${d.data_date}。交易所可能尚未公布，稍後會再更新。</span>`;
   }

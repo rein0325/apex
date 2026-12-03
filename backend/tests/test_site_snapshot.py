@@ -32,6 +32,7 @@ def test_site_data_has_market_info_but_no_stock_picks(tmp_path):
     text = out.read_text(encoding="utf-8")
     d = json.loads(text)
     assert d["regime"] == "高波動" and d["stale"] and d["paper"][0]["cum"] == -0.06
+    assert d["next_trading_days"] == []  # 沒給時為空，網頁改用平日推估
     assert len(d["history"]["dates"]) == 30 and d["history"]["regime"][-1] == "高波動"
     assert "2834" not in text and "MLP:lgbm" not in text  # 不公開個股，也只顯示策略說明
     assert d["risk"] == {"review_days": 60, "bad_now": True}  # 高波動且在均線下；不建議減碼、不給停損

@@ -37,6 +37,8 @@ class MarketSummary:
     industries: pd.DataFrame | None = None  # 產業強弱：產業 → 近1月、近3月（成交金額加權）、檔數
     status: list | None = None  # 各類資料的更新狀態
     otc: dict | None = None  # 櫃買市場狀態（用上櫃股票市值加權自算的指數）
+    # 資料日之後約 90 天的預期交易日（平日且非公布休市日）；網頁打開時用今天日期判斷資料是否過期
+    next_trading_days: list | None = None
 
     @property
     def stale(self) -> bool:
@@ -87,7 +89,9 @@ def market_summary(db: Database, today: dt.date | None = None) -> MarketSummary:
     return MarketSummary(data_date, expected, str(last["regime"]), since, float(last["ma_gap"]),
                          float(last["ma_slope"]), float(last["vol_pct"]), float(last["breadth"]),
                          pd.DataFrame(rows).T, hist, industries, data_status(db, expected),
-                         otc_state(otc_idx, data))
+                         otc_state(otc_idx, data),
+                         db.expected_trading_days(data_date + dt.timedelta(days=1),
+                                                  data_date + dt.timedelta(days=90)))
 
 
 def otc_index(db: Database, data) -> pd.Series:
